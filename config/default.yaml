@@ -1,0 +1,157 @@
+# ============================================================
+# MM-CyberBully 全局配置
+# ============================================================
+
+# --- 路径配置 ---
+paths:
+  data_root: "data"
+  raw_dir: "data/raw"
+  features_dir: "data/features"
+  processed_dir: "data/processed"
+  output_dir: "outputs"
+  checkpoint_dir: "outputs/checkpoints"
+  log_dir: "outputs/logs"
+
+# --- 数据集配置 ---
+dataset:
+  name: "hatemm"  # hatemm / implihate / dehate
+  # HateMM 标注文件格式: video_id, label (0=non-hate, 1=hate)
+  annotation_file: "data/raw/hatemm/annotations.csv"
+  video_dir: "data/raw/hatemm/videos"
+  # 数据划分
+  train_ratio: 0.7
+  val_ratio: 0.1
+  test_ratio: 0.2
+  num_folds: 5
+  seed: 42
+  # 标签映射
+  label_map:
+    non_hate: 0
+    hate: 1
+  num_classes: 2
+
+# --- 视频预处理配置 ---
+preprocessing:
+  # 帧提取
+  max_frames: 16           # 每个视频最多提取帧数
+  frame_size: 224           # 帧缩放尺寸
+  frame_interval: null      # null=均匀采样max_frames帧
+  # 音频
+  sample_rate: 16000        # 音频采样率
+  max_audio_length: 30      # 最大音频长度(秒)
+  # 文本
+  max_text_length: 512      # 最大文本token数
+  # 片段划分
+  num_segments: 10          # 视频分成多少个片段
+  num_instances: 5          # MultiHateGNN风格的实例数 (K)
+
+# --- 特征提取配置 (离线, 逐模态) ---
+feature_extraction:
+  # 视觉 - ViT-base (MM-HSD 验证配方)
+  visual:
+    model_name: "google/vit-base-patch16-224-in21k"
+    feature_dim: 768
+    batch_size: 32          # 推理batch, 8GB够用
+  # 音频 - wav2vec2-base
+  audio:
+    model_name: "facebook/wav2vec2-base-960h"
+    feature_dim: 768
+    batch_size: 8
+  # 文本 (ASR转录) - Detoxify/BERT
+  text:
+    model_name: "unitary/toxic-bert"
+    feature_dim: 768
+    batch_size: 32
+  # ASR - Whisper
+  asr:
+    model_name: "openai/whisper-small"
+    language: "en"
+  # OCR - PaddleOCR
+  ocr:
+    use_gpu: false          # CPU就够用
+    lang: "en"
+
+# --- 模型配置 ---
+model:
+  # 投影维度 (各模态统一映射到此维度)
+  projection_dim: 256
+  dropout: 0.3
+
+  # Cross-Modal Attention (CMA)
+  cma:
+    num_heads: 4
+    num_layers: 2
+    use_ocr_as_query: true   # MM-HSD的关键发现
+
+  # 片段级时序建模
+  temporal:
+    method: "attention"       # attention / gnn / mil
+    # GNN 配置 (MultiHateGNN风格)
+    gnn:
+      num_layers: 2
+      hidden_dim: 256
+      edge_threshold: 0.5    # epsilon-graph阈值
+    # Temporal Attention
+    attention:
+      num_heads: 4
+
+  # 对比学习
+  contrastive:
+    enabled: true
+    temperature: 0.07
+    projection_dim: 128
+    # 两阶段
+    stage1_epochs: 20        # 模态内对比
+    stage2_epochs: 20        # 跨模态对比
+
+  # 多任务
+  multitask:
+    enabled: true
+    tasks:
+      classification:
+        weight: 1.0
+      sentiment:
+        weight: 0.3
+        num_classes: 3       # positive/negative/neutral
+      severity:
+        weight: 0.2
+        num_classes: 3       # mild/moderate/severe
+
+# --- 训练配置 ---
+training:
+  # 基本参数
+  epochs: 50
+  batch_size: 32             # 融合网络很轻, 可以大batch
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  scheduler: "cosine"        # cosine / step / plateau
+  warmup_epochs: 5
+  early_stopping_patience: 10
+  gradient_clip: 1.0
+
+  # 优化器
+  optimizer: "adamw"
+
+  # 混合精度 (节省显存)
+  use_amp: true
+
+  # K-Fold 交叉验证
+  use_kfold: true
+  num_folds: 5
+
+# --- 评估配置 ---
+evaluation:
+  metrics:
+    - accuracy
+    - macro_f1
+    - weighted_f1
+    - precision
+    - recall
+    - auroc
+  primary_metric: "macro_f1"
+
+# --- 设备配置 ---
+device:
+  gpu_id: 0
+  num_workers: 4
+  pin_memory: true
